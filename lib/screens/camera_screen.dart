@@ -10,7 +10,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:image/image.dart' as img;
 import 'package:tflite_flutter/tflite_flutter.dart';
-import '../shake_detector.dart'; // ✅ your existing mixin
+import '../shake_detector.dart';
 
 // =====================================================
 // ✅ DQN Constants and Globals
@@ -74,18 +74,15 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
     await _controller.initialize();
     await speak("Camera opened");
 
-    // ✅ Initialize DQN model
     await _initDqnInterpreter();
 
     try {
       await _startProcessingIsolate();
-
       if (mounted) {
         _controller.startImageStream((image) {
           _latestImage = image;
         });
       }
-
       _startSpeakTimer();
       _initializeSensors();
     } catch (e) {
@@ -119,7 +116,7 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
   }
 
   // =====================================================
-  // ✅ Sensors (unchanged)
+  // ✅ Sensors
   // =====================================================
   void _initializeSensors() {
     _accelerometerSubscription?.cancel();
@@ -153,7 +150,7 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
   }
 
   // =====================================================
-  // ✅ YOLO Isolate setup (unchanged)
+  // ✅ YOLO isolate setup
   // =====================================================
   Future<void> _startProcessingIsolate() async {
     _receivePort = ReceivePort();
@@ -206,7 +203,7 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
   }
 
   // =====================================================
-  // ✅ Speak Timer — now uses DQN to decide action
+  // ✅ Speak timer — now guided by DQN output
   // =====================================================
   void _startSpeakTimer() {
     _speakTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
@@ -227,31 +224,20 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
       double areaRatio = (totalArea > 0) ? (objArea / totalArea) : 0.0;
       double centerX = (x1 + x2) / 2;
 
-      // Normalize to 0..1
       double objCxNorm = 1.0 - (centerX / frameW);
       double objCyNorm = ((y1 + y2) / 2) / frameH;
       double objAreaNorm = areaRatio.clamp(0.0, 1.0);
       double camX = 0.5, camY = 0.5, camZ = 1.5, yaw = 0.5;
       bool isStable = _isPhoneStable;
 
-      // ✅ Create state vector for DQN
       final state = <double>[
-        camX,
-        camY,
-        camZ / 3.0,
-        objCxNorm,
-        objCyNorm,
-        objAreaNorm,
-        yaw,
-        isStable ? 1.0 : 0.0
+        camX, camY, camZ / 3.0,
+        objCxNorm, objCyNorm, objAreaNorm,
+        yaw, isStable ? 1.0 : 0.0
       ];
 
       int action = _selectAction(state);
-
-      // ✅ Safety override
-      if (areaRatio > 0.6 || camZ < 0.5) {
-        action = 0;
-      }
+      if (areaRatio > 0.6 || camZ < 0.5) action = 0; // safety override
 
       switch (action) {
         case 0:
@@ -280,7 +266,7 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
   }
 
   // =====================================================
-  // ✅ Draw boxes (unchanged)
+  // ✅ Render Boxes
   // =====================================================
   List<Widget> _renderBoxes() {
     if (_recognitions == null || !_controller.value.isInitialized) return [];
@@ -388,7 +374,7 @@ class _CameraScreenState extends State<CameraScreen> with ShakeDetectorMixin {
 }
 
 // ===============================================================
-// ✅ Isolate code (unchanged)
+// ✅ Isolate + image helpers
 // ===============================================================
 void processingIsolateEntry(Map<String, dynamic> init) async {
   final sendPort = init['sendPort'] as SendPort;
@@ -423,11 +409,6 @@ void processingIsolateEntry(Map<String, dynamic> init) async {
   }
 }
 
-
-// ===============================================================
-// ✅ Image conversion helpers (needed by the isolate)
-// ===============================================================
-
 Float32List imageToFloat32List(img.Image image) {
   var buffer = Float32List(1 * image.height * image.width * 3);
   var bufferView = Float32List.view(buffer.buffer);
@@ -443,45 +424,30 @@ Float32List imageToFloat32List(img.Image image) {
   return buffer;
 }
 
-List<Map<String, dynamic>> processYoloOutput(
-    List<dynamic> output, List<String> labels,
-    double conf, int w, int h) {
-  if (output.isEmpty || output[0].isEmpty || output[0][0].isEmpty) {
-    return [];
-  }
-
-  final transposed = List.generate(
-      output[0][0].length, (i) => List.generate(output[0].length, (j) => output[0][j][i]));
-
+List<Map<String, dynamic>> processYoloOutput(List<dynamic> output, List<String> labels, double conf, int w, int h) {
+  if (output.isEmpty || output[0].isEmpty || output[0][0].isEmpty) return [];
+  final transposed = List.generate(output[0][0].length, (i) => List.generate(output[0].length, (j) => output[0][j][i]));
   List<Map<String, dynamic>> results = [];
   for (final box in transposed) {
     double maxScore = 0.0;
     int clsId = -1;
     if (box.length <= 4) continue;
-
     for (int i = 4; i < box.length; i++) {
       if (box[i] > maxScore) {
         maxScore = box[i];
         clsId = i - 4;
       }
     }
-
     if (maxScore > conf && clsId >= 0 && clsId < labels.length) {
       final cx = box[0] * w;
       final cy = box[1] * h;
       final bw = box[2] * w;
       final bh = box[3] * h;
       if (bw <= 0 || bh <= 0) continue;
-
       results.add({
         "class": labels[clsId],
         "confidence": maxScore,
-        "box": [
-          max<double>(0.0, (cx - bw / 2).toDouble()),
-          max<double>(0.0, (cy - bh / 2).toDouble()),
-          min<double>(w.toDouble(), (cx + bw / 2).toDouble()),
-          min<double>(h.toDouble(), (cy + bh / 2).toDouble())
-        ],
+        "box": [max(0.0, cx - bw / 2), max(0.0, cy - bh / 2), min(w.toDouble(), cx + bw / 2), min(h.toDouble(), cy + bh / 2)],
         "area": bw * bh,
       });
     }
@@ -502,7 +468,6 @@ img.Image _convertRawImage(Map<String, dynamic> data) {
   final uvPixelStride = data['uvPixelStride'] as int;
 
   final image = img.Image(width: W, height: H);
-
   for (int y = 0; y < H; y++) {
     final int uvRow = y ~/ 2;
     for (int x = 0; x < W; x++) {
@@ -510,23 +475,15 @@ img.Image _convertRawImage(Map<String, dynamic> data) {
       final int uvCol = x ~/ 2;
       final int uIndex = uvRow * uStride + uvCol * uvPixelStride;
       final int vIndex = uvRow * vStride + uvCol * uvPixelStride;
-
-      if (yIndex >= Y.length || uIndex >= U.length || vIndex >= V.length) {
-        continue;
-      }
-
+      if (yIndex >= Y.length || uIndex >= U.length || vIndex >= V.length) continue;
       final int yValue = Y[yIndex];
       final int uValue = U[uIndex] - 128;
       final int vValue = V[vIndex] - 128;
-
       int r = (yValue + 1.13983 * vValue + 0.5).round().clamp(0, 255);
       int g = (yValue - 0.39465 * uValue - 0.58060 * vValue + 0.5).round().clamp(0, 255);
       int b = (yValue + 2.03211 * uValue + 0.5).round().clamp(0, 255);
-
       image.setPixelRgb(x, y, r, g, b);
     }
   }
   return image;
 }
-
-// (imageToFloat32List, processYoloOutput, _convertRawImage remain same)

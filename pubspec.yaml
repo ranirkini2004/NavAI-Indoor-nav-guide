@@ -25,7 +25,7 @@ dependencies:
   url_launcher: ^6.3.1 # Check pub.dev for latest version
   shared_preferences: ^2.2.3 # Check pub.dev for latest version
   telephony: ^0.2.0 # Check pub.dev for latest version
-
+  flutter_phone_direct_caller: ^2.1.1 # Check pub.dev for latest
 
 dev_dependencies:
   flutter_test:
@@ -38,5 +38,6 @@ flutter:
     - assets/best.tflite
     - assets/labels.txt
     - assets/dqn_model_quant.tflite
+    - assets/logo.png
 
   uses-material-design: true
